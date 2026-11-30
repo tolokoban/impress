@@ -36,6 +36,7 @@ In a terminal, the output is colored: file names in bold, the example of AI prom
 - A table too long for one slide is first spread over two side-by-side tables on the same slide. If that is still too long, it is split over several slides. In both cases the header row is repeated on each part, and every part keeps the same column widths. Put `@compact` before the table to shrink it onto one slide instead (see [Pragmas](#pragmas)).
 - Table cells can hold images, as HTML (`<img src="logos/claude.webp" alt="Claude" width="48" height="48">`) or markdown (`![Claude](logos/claude.webp)`). Their pixel sizes assume a 16px font: a 48px image is 3 times as tall as the text of the table, and it shrinks with the text of a `@compact` table. With only `width` or `height`, the other one follows the shape of the image; with neither, the image is 2 lines tall. An image alone in its cell is centered, otherwise it comes before the text. Images too wide for their column are shrunk to fit.
 - Every image embedded in the `.odp` (PNG, JPEG, SVG, `@graph` diagrams, background images) is converted to WebP, at quality 70 by default (see [`theme.images`](#themeimages)). The `.odp` stays light, and SVG files look in the slides as they do in a browser, since they are rasterized before LibreOffice sees them.
+- Animated GIFs stay GIFs, because Impress plays only the animations of GIFs: they play in the slideshow (and in the edit view), as many times as the GIF file says. They can be used wherever an image can: alone, in a table cell, in an `@anim` region or as a background. A GIF with a single frame is converted to WebP like the other images.
 - Lists can be bulleted (`- item`, `* item`) or numbered (`1. item`, `1) item`), and the two can be nested in each other. A numbered list starts at the number of its first item (`4.` starts at 4); the number of each following item is computed, not read. Numbered items get numbers `1.`, then letters `a.` and roman numerals `i.` when nested (see [Numbers](#numbers)).
 - Blockquotes (`> ...`) are shown in a bordered box with a soft blurred shadow.
 - A code block whose language is `prompt` is shown as a chat bubble.
@@ -233,6 +234,8 @@ Every embedded image is stored as WebP.
 - `maxSize`: longest side in pixels (default 3840): larger images are shrunk. SVG images are rasterized at this size.
 
 A WebP image already within `maxSize` is embedded as is, so it does not lose quality twice.
+
+Animated GIFs are not converted (`quality` does not apply to them): one within `maxSize` is embedded as is, a bigger one is shrunk frame by frame, keeping its timing and its number of loops. They are much heavier than WebP images, and a PDF export or a printout shows only their first frame.
 
 #### `theme.backgrounds`
 

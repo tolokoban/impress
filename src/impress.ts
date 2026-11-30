@@ -22,7 +22,8 @@
  *                           (paragraph, list, image...) of the section instead, one per cell
  *   @graph diagram.dot      Graphviz diagram, rendered as a PNG image by the "dot" tool
  *
- * Every embedded image (graphs included) is stored as WebP (see `theme.images`).
+ * Every embedded image (graphs included) is stored as WebP (see `theme.images`), except the
+ * animated GIFs, kept as GIFs so that they play in the slideshow.
  *   @next                   start a new slide with the same title as the current one
  *   @compact                the next table is shrunk to fit on one slide instead of being split
  *   @compact N { ... @}     the blocks in between are compacted on one slide, in N columns (1 by
@@ -1289,6 +1290,7 @@ function imageSize(path: string): [number, number] {
         return [Number(w?.[1] ?? 100), Number(h?.[1] ?? 100)]
     }
     if (ext === ".png") return [data.readUInt32BE(16), data.readUInt32BE(20)]
+    if (ext === ".gif") return [data.readUInt16LE(6), data.readUInt16LE(8)]
     if (ext === ".webp") {
         const chunk = data.toString("ascii", 12, 16)
         if (chunk === "VP8 ") return [data.readUInt16LE(26) & 0x3fff, data.readUInt16LE(28) & 0x3fff]
@@ -1710,15 +1712,46 @@ function graphPng(path: string): GraphPng {
 
 const MIME: Record<string, string> = {
     ".png": "image/png",
+    ".gif": "image/gif",
     ".svg": "image/svg+xml",
     ".webp": "image/webp",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
 }
 
+/**
+ * Whether a GIF has more than one frame. Read synchronously, because the name of the picture
+ * in the `.odp` (hence its extension) is needed while the slides are built.
+ */
+function isAnimatedGif(data: Buffer): boolean {
+    if (data.toString("ascii", 0, 3) !== "GIF") return false
+    let i = 13
+    if (data[10] & 0x80) i += 3 * (2 << (data[10] & 7)) // global color table
+    const skipSubBlocks = () => {
+        while (i < data.length && data[i] !== 0) i += data[i] + 1
+        i++
+    }
+    let frames = 0
+    while (i < data.length) {
+        const block = data[i]
+        if (block === 0x21) {
+            i += 2 // extension introducer and label
+            skipSubBlocks()
+        } else if (block === 0x2c) {
+            if (++frames > 1) return true
+            const flags = data[i + 9]
+            i += 10
+            if (flags & 0x80) i += 3 * (2 << (flags & 7)) // local color table
+            i++ // LZW minimum code size
+            skipSubBlocks()
+        } else break // trailer (0x3b) or corrupted data
+    }
+    return false
+}
+
 interface Picture {
     href: string
-    /** Original data (PNG for graphs), encoded as WebP by `encodePictures()`. */
+    /** Original data (PNG for graphs), encoded as WebP (or kept as an animated GIF) by `encodePictures()`. */
     data: Buffer
     /** Natural size: in cm for graphs, in pixels (or SVG units) otherwise. Only the ratio matters for images. */
     size: [number, number]
@@ -1728,12 +1761,25 @@ interface Picture {
  * Encode the pictures as WebP (`theme.images.quality`), shrunk so that their longest side
  * is at most `theme.images.maxSize` pixels. SVG images are rasterized at that size too.
  * A WebP already small enough is kept as is, to avoid losing quality twice.
+ * Animated GIFs (whose `href` ends with `.gif`, see `Builder.picture()`) stay GIFs, because
+ * Impress only plays the animations of GIFs: kept as is, or shrunk frame by frame when too big.
  */
 async function encodePictures(pics: Picture[]) {
     const { quality, maxSize } = style.theme.images
     await Promise.all(
         pics.map(async pic => {
             const input = pic.data
+            if (extname(pic.href).toLowerCase() === ".gif") {
+                const gif = sharp(input, { animated: true, limitInputPixels: false })
+                const meta = await gif.metadata()
+                const height = meta.pageHeight ?? meta.height ?? 0
+                if (Math.max(meta.width ?? 0, height) <= maxSize) return
+                pic.data = await gif
+                    .resize({ width: maxSize, height: maxSize, fit: "inside", withoutEnlargement: true })
+                    .gif()
+                    .toBuffer()
+                return
+            }
             const isSvg = /^\s*(<\?xml|<svg|<!--|<!DOCTYPE)/i.test(input.subarray(0, 256).toString("utf8"))
             let density: number | undefined
             if (isSvg) {
@@ -1940,10 +1986,11 @@ class Builder {
         if (!pic) {
             const path = resolve(this.base, src)
             const isGraph = extname(src).toLowerCase() === ".dot"
-            let name = `${basename(src, extname(src))}.webp`
-            while ([...this.pictures.values()].some(p => p.href === `Pictures/${name}`)) name = `_${name}`
             const graph = isGraph ? graphPng(path) : null
-            pic = { href: `Pictures/${name}`, data: graph ? graph.png : readFileSync(path), size: graph ? graph.size : imageSize(path) }
+            const data = graph ? graph.png : readFileSync(path)
+            let name = `${basename(src, extname(src))}${isAnimatedGif(data) ? ".gif" : ".webp"}`
+            while ([...this.pictures.values()].some(p => p.href === `Pictures/${name}`)) name = `_${name}`
+            pic = { href: `Pictures/${name}`, data, size: graph ? graph.size : imageSize(path) }
             this.pictures.set(src, pic)
         }
         return pic
